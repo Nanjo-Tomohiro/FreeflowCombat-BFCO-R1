@@ -1,1 +1,76 @@
+name: Build Freeflow Combat (BFCO R1 delegate)
 
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '**'
+      - '.github/workflows/build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 120
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Enable MSVC build environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install LLVM clang-cl
+        shell: pwsh
+        run: |
+          choco install llvm --yes --no-progress
+          "$env:ProgramFiles\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:Path = "$env:ProgramFiles\LLVM\bin;$env:Path"
+          clang-cl --version
+
+      - name: Get pinned CommonLibSSE-NG
+        shell: pwsh
+        run: |
+          $commonlib = Join-Path $env:RUNNER_TEMP "CommonLibSSE-NG"
+          git clone https://github.com/alandtse/CommonLibSSE-NG.git $commonlib
+          git -C $commonlib checkout 6ef06fb40fc475680f188469f83a162ac64b5039
+          git -C $commonlib submodule update --init --recursive
+          "COMMONLIB_DIR=$commonlib" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Set up vcpkg
+        shell: pwsh
+        run: |
+          $vcpkg = Join-Path $env:RUNNER_TEMP "vcpkg"
+          git clone https://github.com/microsoft/vcpkg.git $vcpkg
+          & "$vcpkg\bootstrap-vcpkg.bat" -disableMetrics
+          "VCPKG_ROOT=$vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Configure Freeflow Combat
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo `
+            -DCMAKE_CXX_COMPILER=clang-cl `
+            -DCMAKE_C_COMPILER=clang-cl `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL `
+            "-DCOMMONLIB_DIR=$env:COMMONLIB_DIR" `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
+
+      - name: Build DLL
+        shell: pwsh
+        run: |
+          cmake --build build --target FreeflowCombat --parallel 2
+
+      - name: Upload DLL
+        uses: actions/upload-artifact@v4
+        with:
+          name: FreeflowCombat-BFCO-R1-DLL
+          path: build/FreeflowCombat.dll
+          if-no-files-found: error
+          retention-days: 14
