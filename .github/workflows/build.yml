@@ -68,7 +68,7 @@ jobs:
           cmake --build build --target FreeflowCombat --parallel 2
 
       - name: Upload DLL
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: FreeflowCombat-BFCO-R1-DLL
           path: build/FreeflowCombat.dll
