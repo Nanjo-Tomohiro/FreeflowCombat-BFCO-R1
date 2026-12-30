@@ -108,16 +108,14 @@ namespace TPC::Sovereign
 			static void thunk(RE::AttackBlockHandler* a_this, RE::ButtonEvent* a_event, RE::PlayerControlsData* a_data)
 			{
 				if (SovereignInput::Get().ShouldOwnPlayerCombat()) {
-					if (a_event) {
-						const auto control = ControlOf(a_event);
-						// Delegate the normal right-hand attack input to the game's handler so
-						// BFCO can own the regular attack input. Power-attack handling is separate.
-						if (SameText(control, "Right Attack/Block")) {
-							func(a_this, a_event, a_data);
-							return;
-						}
-						// Keep the existing spellsword exception for left-hand casting.
-						if (HasLeftHandMagic(RE::PlayerCharacter::GetSingleton()) && SameText(control, "Left Attack/Block")) {
+					// Let the game's right-attack event reach the normal input pipeline so BFCO can own it.
+					// Keep the left-attack/block path suppressed/handled by Freeflow as before.
+					if (a_event && SameText(ControlOf(a_event), "Right Attack/Block")) {
+						func(a_this, a_event, a_data);
+						return;
+					}
+					if (a_event && HasLeftHandMagic(RE::PlayerCharacter::GetSingleton())) {
+						if (SameText(ControlOf(a_event), "Left Attack/Block")) {
 							func(a_this, a_event, a_data);
 							return;
 						}
@@ -639,19 +637,6 @@ namespace TPC::Sovereign
 				else if (SameText(ue, "Strafe Right")) _dDown = isPressed;
 			}
 
-			// Right Attack/Block is now owned by the vanilla input handler (and BFCO).
-			// Do not also enqueue Freeflow's regular attack or track a held attack,
-			// otherwise Freeflow and BFCO can react to the same button.
-			if (ownCombat && SameText(ue, "Right Attack/Block")) {
-				{
-					std::scoped_lock l(_lock);
-					_snap.attackHeld = false;
-					_snap.attackHoldSec = 0.0f;
-					_heavyPromotedThisPress = false;
-				}
-				continue;
-			}
-
 			if (!ownCombat) {
 				if (isUp) {
 					std::scoped_lock l(_lock);
@@ -717,28 +702,13 @@ namespace TPC::Sovereign
 			} else if (isDodgeKey) {
 				if (isDown) QueueIntent(CombatIntent::kDodge);
 			} else if (isLightAttack) {
-				bool blockHeldNow = false;
-				float blockHoldSecNow = 0.0f;
-				{
-					std::scoped_lock l(_lock);
-					_snap.attackHeld = isPressed;
-					_attackSeen = { NowSec(), 0 };
-					blockHeldNow = _snap.blockHeld;
-					blockHoldSecNow = _snap.blockHoldSec;
-					if (isDown) {
-						_snap.attackHoldSec = 0.0f;
-						_heavyPromotedThisPress = false;
-					}
-				}
-				if (isDown) {
-					if ((blockHeldNow && blockHoldSecNow >= 0.08f) || (!blockHeldNow && guardOfOthers())) {
-						// Deliberate LT+RT / RMB+LMB (>=80ms guard hold) = crisp Shield / Weapon Bash!
-						// Prevents accidental bashes on rapid parry-release -> counter-slash swaps!
-						QueueIntent(CombatIntent::kBash);
-					} else {
-						QueueIntent(CombatIntent::kLightAttack);  // at once; holding on turns it into a heavy
-					}
-				}
+				// BFCO owns the right-attack input. Do not enqueue a Freeflow light attack,
+				// and do not let Freeflow's hold-to-heavy timer promote this same press.
+				// Other input branches (especially the guard/parry branch below) remain active.
+				std::scoped_lock l(_lock);
+				_snap.attackHeld = false;
+				_snap.attackHoldSec = 0.0f;
+				_heavyPromotedThisPress = false;
 			} else if (isBlock) {
 				{
 					std::scoped_lock l(_lock);
